@@ -1167,41 +1167,160 @@
   }
 
   /* ══════════════════════════════════════════════════════
-     AVAILABILITY MONITOR
-     Detects genuine host/network failure. Documented limitation:
-     Vercel pause/resume sends no signal to already-open tabs.
+     ACCESS GATE (Pause / Resume)
+     Reuses the former availability-monitor polling loop.
+
+     Control signal: the operator publishes `access-status.json`
+     next to index.html, e.g. {"status":"paused","v":2} to pause,
+     {"status":"active","v":3} (or deleting the file) to resume.
+     Every open tab polls it (15 s, cache-busted, no-store) and
+     applies the confirmed state automatically — no refresh.
+
+     App-level pause only: the deployment must stay reachable for
+     tabs to learn either transition. If the host itself is
+     suspended/unreachable the poll simply keeps the last
+     confirmed state; a frontend cannot detect or undo that.
+
+     Confirmation rules (brief network blips never flip state):
+       - one confirmed "paused"  → pause now
+       - two consecutive "active" → resume (while paused)
+       - fetch error / 5xx / timeout → unknown: keep last state
+       - stale responses (lower `v`/`updatedAt`) are ignored
      ══════════════════════════════════════════════════════ */
-  const Avail = (() => {
-    let down = false, timer = null;
-    async function check() {
+  const AccessGate = (() => {
+    const POLL_MS = 15000, RETRY_MS = 5000, TIMEOUT_MS = 8000;
+    const ROOT_SEL = ['#app-shell', '#auth-root', '#modal-root', '#toast-root', '#onboard-root', '#loader'];
+    const PAUSE_WORDS = /^(paused|suspended|inactive|disabled|expired|maintenance)$/i;
+    let state = 'active';          // last confirmed state
+    let override = null;           // in-memory local override (console demo only)
+    let activeStreak = 0;          // consecutive confirmed "active" while paused
+    let lastVersion = -Infinity;   // monotonic guard vs stale cached payloads
+    let timer = null, checking = false;
+    let savedHidden = null, savedOverflow = '';
+    let bc = null;
+    try { bc = new BroadcastChannel('servixa-access'); bc.onmessage = () => check(); } catch (e) { /* older browser: polling alone still syncs within 15 s */ }
+
+    const pauseScreen = () => $('#pause-screen');
+    const isPaused = () => (override || state) === 'paused';
+
+    function showPause() {
+      const screen = pauseScreen(); if (!screen) return;
+      if (!savedHidden) {
+        savedHidden = {};
+        ROOT_SEL.forEach((sel) => { const el = $(sel); if (el) savedHidden[sel] = el.classList.contains('hidden'); });
+        savedOverflow = document.body.style.overflow || '';
+      }
+      ROOT_SEL.forEach((sel) => {
+        const el = $(sel); if (!el) return;
+        el.classList.add('hidden');
+        if (sel !== '#loader') { el.setAttribute('aria-hidden', 'true'); try { el.inert = true; } catch (e) {} }
+      });
+      screen.classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+      screen.setAttribute('tabindex', '-1');
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      screen.focus({ preventScroll: true });
+    }
+
+    function hidePause(rerender) {
+      const screen = pauseScreen(); if (!screen) return;
+      screen.classList.add('hidden');
+      ROOT_SEL.forEach((sel) => {
+        const el = $(sel); if (!el) return;
+        el.removeAttribute('aria-hidden'); try { el.inert = false; } catch (e) {}
+        if (savedHidden && sel in savedHidden) el.classList.toggle('hidden', savedHidden[sel]);
+      });
+      savedHidden = null;
+      document.body.style.overflow = savedOverflow;
+      if (rerender) { try { C.renderRoute(); } catch (e) { /* route renders on next navigation */ } }
+    }
+
+    function apply() {
+      if (isPaused()) showPause(); else hidePause(true);
+    }
+
+    /* Reads one availability response. Returns 'paused' | 'active' | null(unknown). */
+    async function fetchStatus() {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const killer = ctrl ? setTimeout(() => ctrl.abort(), TIMEOUT_MS) : null;
       try {
-        await fetch('?servixa-avail=' + Date.now(), { cache: 'no-store', mode: 'no-cors' });
-        recover();
+        const res = await fetch('access-status.json?t=' + Date.now(), {
+          cache: 'no-store', credentials: 'same-origin', signal: ctrl ? ctrl.signal : undefined,
+        });
+        if (res.status === 404) return 'active';            // status file removed = resumed
+        if (!res.ok) return null;                            // 5xx etc: unknown, keep state
+        const text = (await res.text()).trim();
+        if (/^paused\b/i.test(text)) return 'paused';        // plain-text status file
+        let data = null;
+        try { data = JSON.parse(text); } catch (e) { return 'active'; }  // SPA fallback HTML = no file published
+        const ver = Number(data && (data.v !== undefined ? data.v : data.updatedAt));
+        if (Number.isFinite(ver)) {
+          if (ver < lastVersion) return null;                // stale cached payload: ignore
+          lastVersion = ver;
+        }
+        const word = String((data && (data.status || data.state)) || '').trim();
+        if ((data && data.paused === true) || PAUSE_WORDS.test(word)) return 'paused';
+        return 'active';
       } catch (e) {
-        fail();
+        return null;                                         // network blip/timeout: unknown
+      } finally {
+        if (killer) clearTimeout(killer);
       }
     }
-    function fail() {
-      if (down) return;
-      down = true;
-      $('#offline-screen').classList.remove('hidden');
-      $('#offline-text').textContent = 'Connection lost — retrying automatically…';
-      clearInterval(timer);
-      timer = setInterval(check, 4000);
+
+    async function check() {
+      if (checking) return;
+      checking = true;
+      const before = isPaused();
+      let delay = POLL_MS;
+      try {
+        const confirmed = override ? null : await fetchStatus();
+        if (confirmed === 'paused') {
+          state = 'paused'; activeStreak = 0;
+        } else if (confirmed === 'active') {
+          if (state === 'paused' && !override) {
+            activeStreak += 1;
+            if (activeStreak >= 2) { state = 'active'; activeStreak = 0; }
+          } else { state = 'active'; activeStreak = 0; }
+        } else if (!override) {
+          delay = RETRY_MS;                                  // unknown: keep state, retry sooner
+        }
+        if (isPaused() !== before) {
+          apply();
+          try { if (bc) bc.postMessage('recheck'); } catch (e) {}
+        } else if (isPaused()) {
+          showPause();                                       // re-assert: defeats background re-renders
+        }
+      } finally {
+        checking = false;
+        clearTimeout(timer);
+        timer = setTimeout(check, override ? POLL_MS : delay);
+      }
     }
-    async function recover() {
-      if (!down) return;
-      down = false;
-      $('#offline-text').textContent = 'Connection restored — returning to Servixa…';
-      clearInterval(timer);
-      timer = setInterval(check, 30000);
-      setTimeout(() => { $('#offline-screen').classList.add('hidden'); }, 900);
-    }
-    window.addEventListener('offline', fail);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && down) check(); });
-    timer = setInterval(check, 30000);
+
+    /* Route lock while paused: internal hashchange renders happen behind
+       the screen; re-assert the hidden roots and skip explicit renders. */
+    const origRenderRoute = C.renderRoute;
+    C.renderRoute = function () { if (isPaused()) { showPause(); return; } return origRenderRoute.apply(null, arguments); };
+    window.addEventListener('hashchange', () => { if (isPaused()) showPause(); });
+
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    window.addEventListener('online', () => check());
+    window.addEventListener('load', () => check());
+
+    /* Local simulation hooks for the operator console (no UI panel,
+       nothing persisted). The real control is access-status.json:
+       pause() forces this tab only; resume() clears the override and
+       re-reads the published status. */
+    window.ServixaAccess = {
+      pause() { override = 'paused'; apply(); try { if (bc) bc.postMessage('recheck'); } catch (e) {} },
+      resume() { override = null; check(); },
+      check() { return check(); },
+      get state() { return override || state; },
+    };
+
     check();
-    return { check };
+    return { check, get state() { return override || state; } };
   })();
 
   /* ══════════════════════════════════════════════════════

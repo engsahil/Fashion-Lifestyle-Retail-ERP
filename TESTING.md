@@ -29,6 +29,11 @@ Viewports 1440×900 (desktop) and 390×844 (mobile). Scripts are kept outside th
 
 - Visual design approval against the two reference images. The reference images could not be inspected in
   this environment, so the design follows the written specification.
-- Behaviour on real Vercel pause and resume. This cannot be reproduced locally, and the limitation is documented.
+- App-level Pause/Resume was verified locally with a real DOM (jsdom) harness against a flippable
+  `access-status.json`: poll-only auto-pause (~15 s), route lock while paused, two-confirmation
+  resume resistance to 500/blip errors, stale-version rejection, multi-tab sync, and new-session
+  behaviour in both states (13/13 checks passed, zero page errors). Behaviour when the Vercel
+  deployment itself is suspended cannot be reproduced locally; by design tabs then keep their last
+  confirmed state (see README "Access gate").
 - Cross-browser testing beyond Chromium. Safari and Firefox were not run.
 - Performance metrics (frame timing on real devices). Only layout and console behaviour were measured.

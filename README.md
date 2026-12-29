@@ -75,18 +75,32 @@ included as described in the feature list below.
   for every report.
 - **Availability monitor.** See the section below.
 
-## Availability monitor and its limitation
+## Access gate (Pause / Resume)
 
-The application checks its own host about every 30 seconds with a `no-store` request. It switches to a
-professional "Application unavailable" screen when the request fails or the browser reports it has gone
-offline. It retries every 4 seconds while unavailable, then returns to the application automatically when
-a check succeeds. No manual refresh is needed. The check also runs when a hidden tab becomes visible.
+The operator controls access by publishing one small file next to `index.html`:
+`access-status.json`. Every open tab polls it every 15 seconds (`cache: 'no-store'`, cache-busted,
+monotonic `v` guard against stale payloads) and applies the confirmed state automatically — no
+refresh, no navigation, no `Ctrl+Shift+R`.
 
-**Important limitation.** Vercel pause and resume does not send a reliable shutdown signal to tabs that
-are already open. A paused deployment may still serve a cached page, and a tab that was open before the
-pause may not notice until its next check fails. This monitor only detects genuine network or host
-failures. Detecting a planned pause reliably would need an external status service, which this
-architecture deliberately does not include.
+- **Pause:** set the file to `{"status": "paused", "v": N}` (increment `v` each change). Within one
+  poll the entire application is replaced by a full-screen white error screen (app roots hidden and
+  inert, routing locked). Already-open tabs switch on their own; new sessions see the screen as soon
+  as the first check completes.
+- **Resume:** set `{"status": "active", "v": N+1}` (or delete the file). Tabs restore the original
+  interface automatically after two consecutive confirmed "active" responses (~30 s), then re-render
+  the current route.
+- **Blip safety:** a network error, timeout, or 5xx is *unknown* — the tab keeps its last confirmed
+  state and retries after 5 s. A single stray "active" never resumes a paused tab. Tabs also nudge
+  each other to re-check immediately over `BroadcastChannel`, so multi-tab sync is near-instant once
+  one tab observes the change.
+
+The app-level pause requires the deployment to stay reachable so tabs can read the file. If the
+hosting itself is suspended (e.g. the Vercel deployment is fully stopped), no already-open tab can
+learn anything — the poll simply keeps the last confirmed state. A frontend cannot detect or undo a
+dead deployment; that case needs the host's own mechanism, not this one.
+
+For local simulation without editing the file, the console exposes
+`ServixaAccess.pause()` / `ServixaAccess.resume()` (in-memory only, nothing persisted).
 
 ## Known limitations
 
