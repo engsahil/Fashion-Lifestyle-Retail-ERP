@@ -75,18 +75,39 @@ included as described in the feature list below.
   for every report.
 - **Availability monitor.** See the section below.
 
-## Availability monitor and its limitation
+## Access gate (Pause / Resume)
 
-The application checks its own host about every 30 seconds with a `no-store` request. It switches to a
-professional "Application unavailable" screen when the request fails or the browser reports it has gone
-offline. It retries every 4 seconds while unavailable, then returns to the application automatically when
-a check succeeds. No manual refresh is needed. The check also runs when a hidden tab becomes visible.
+Production control is Vercel's own **Pause Project** — dashboard → project → **Settings → General →
+Pause Project** (type the project name to confirm), a Spend Management budget with "Pause production
+deployments", or the pause/unpause REST API. There is nothing to edit, deploy, or run in a console.
 
-**Important limitation.** Vercel pause and resume does not send a reliable shutdown signal to tabs that
-are already open. A paused deployment may still serve a cached page, and a tab that was open before the
-pause may not notice until its next check fails. This monitor only detects genuine network or host
-failures. Detecting a planned pause reliably would need an external status service, which this
-architecture deliberately does not include.
+How already-open tabs follow it, with no refresh:
+
+- The app polls its own origin every 15 seconds (`cache: 'no-store'`, cache-busted). When Vercel
+  pauses the production deployment it intercepts requests before any app code runs and answers
+  **503 `DEPLOYMENT_PAUSED`** (manual or spend-budget pause) or **402 `DEPLOYMENT_DISABLED`**
+  (usage/billing pause), carrying the code in the `x-vercel-error` header. The tab reads that
+  platform answer, replaces the whole application with the full-screen white error screen (app
+  roots hidden and inert, routing locked), and keeps polling.
+- On **Resume Project**, Vercel serves the deployment again (Vercel docs: within a few minutes; no
+  redeploy). After two consecutive confirmed-active responses the tab removes the error screen and
+  re-renders the current route automatically. Every tab does this on its own timer; tabs also
+  nudge each other to re-check immediately over `BroadcastChannel`.
+- Blip safety: network errors, timeouts, 5xx and other platform codes (e.g. `FUNCTION_THROTTLED`)
+  are *unknown* — the tab keeps its last confirmed state. One stray "active" never resumes a paused
+  tab (resume propagation can flap between edge regions); a stale `v` payload is likewise ignored.
+
+Scope and limits: Vercel pauses the **production** deployment/domain; preview deployments keep
+serving, so tabs open on a preview URL are unaffected. A spend-budget pause can lag by minutes
+(Vercel checks spend periodically) — that delay is Vercel-side. If the origin is unreachable at
+network level (DNS/outage) the tab simply keeps its last confirmed state; no frontend can detect
+or undo that.
+
+Secondary, optional signal: `access-status.json` (`{"status": "paused", "v": N}`) next to
+`index.html` provides an app-level pause on hosts where publishing a file is acceptable (local or
+non-Vercel use). On Vercel, changing that file requires a new deployment, so it is not the
+production control path. For local simulation only, the console exposes
+`ServixaAccess.pause()` / `ServixaAccess.resume()` (in-memory; not production control).
 
 ## Known limitations
 

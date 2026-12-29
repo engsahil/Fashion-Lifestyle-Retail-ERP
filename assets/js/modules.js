@@ -1167,41 +1167,192 @@
   }
 
   /* ══════════════════════════════════════════════════════
-     AVAILABILITY MONITOR
-     Detects genuine host/network failure. Documented limitation:
-     Vercel pause/resume sends no signal to already-open tabs.
+     ACCESS GATE (Pause / Resume)
+     Reuses the former availability-monitor polling loop.
+
+     Primary signal — Vercel's own Pause Project: when the operator
+     pauses the project (dashboard Settings → General → Pause
+     Project, a Spend Management budget, or the pause REST API),
+     Vercel intercepts requests to the production deployment before
+     any app code and answers 503 DEPLOYMENT_PAUSED (manual/spend
+     pause) or 402 DEPLOYMENT_DISABLED (usage/billing pause), with
+     the code in the `x-vercel-error` response header. Every open
+     tab polls its own origin (15 s, cache-busted, no-store), so it
+     reads that platform answer directly and shows the error screen
+     automatically; on Resume the origin serves 200 again and the
+     tab restores itself. No file edits, redeploy, or console
+     commands are involved in the Vercel workflow.
+
+     Secondary signal — `access-status.json` next to index.html
+     ({"status":"paused","v":N}): an app-level pause for hosts where
+     publishing a file is acceptable. On Vercel a changed file needs
+     a new deployment, so it is NOT the production control path.
+
+     Scope limits: Vercel pauses the production deployment/domain;
+     preview deployments keep serving (Vercel docs), so tabs open on
+     a preview URL are unaffected. If the origin is unreachable at
+     network level (DNS/outage) the poll is 'unknown' and the tab
+     keeps its last confirmed state — no frontend can do better.
+
+     Confirmation rules (brief network blips never flip state):
+       - one confirmed "paused"  → pause now
+       - two consecutive "active" → resume (while paused)
+       - fetch error / 5xx / timeout → unknown: keep last state
+       - stale responses (lower `v`/`updatedAt`) are ignored
      ══════════════════════════════════════════════════════ */
-  const Avail = (() => {
-    let down = false, timer = null;
-    async function check() {
+  const AccessGate = (() => {
+    const POLL_MS = 15000, RETRY_MS = 5000, TIMEOUT_MS = 8000;
+    const ROOT_SEL = ['#app-shell', '#auth-root', '#modal-root', '#toast-root', '#onboard-root', '#loader'];
+    const PAUSE_WORDS = /^(paused|suspended|inactive|disabled|expired|maintenance)$/i;
+    let state = 'active';          // last confirmed state
+    let override = null;           // in-memory local override (console demo only)
+    let activeStreak = 0;          // consecutive confirmed "active" while paused
+    let lastVersion = -Infinity;   // monotonic guard vs stale cached payloads
+    let timer = null, checking = false;
+    let savedHidden = null, savedOverflow = '';
+    let bc = null;
+    try { bc = new BroadcastChannel('servixa-access'); bc.onmessage = () => check(); } catch (e) { /* older browser: polling alone still syncs within 15 s */ }
+
+    const pauseScreen = () => $('#pause-screen');
+    const isPaused = () => (override || state) === 'paused';
+
+    function showPause() {
+      const screen = pauseScreen(); if (!screen) return;
+      if (!savedHidden) {
+        savedHidden = {};
+        ROOT_SEL.forEach((sel) => { const el = $(sel); if (el) savedHidden[sel] = el.classList.contains('hidden'); });
+        savedOverflow = document.body.style.overflow || '';
+      }
+      ROOT_SEL.forEach((sel) => {
+        const el = $(sel); if (!el) return;
+        el.classList.add('hidden');
+        if (sel !== '#loader') { el.setAttribute('aria-hidden', 'true'); try { el.inert = true; } catch (e) {} }
+      });
+      screen.classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+      screen.setAttribute('tabindex', '-1');
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      screen.focus({ preventScroll: true });
+    }
+
+    function hidePause(rerender) {
+      const screen = pauseScreen(); if (!screen) return;
+      screen.classList.add('hidden');
+      ROOT_SEL.forEach((sel) => {
+        const el = $(sel); if (!el) return;
+        el.removeAttribute('aria-hidden'); try { el.inert = false; } catch (e) {}
+        if (savedHidden && sel in savedHidden) el.classList.toggle('hidden', savedHidden[sel]);
+      });
+      savedHidden = null;
+      document.body.style.overflow = savedOverflow;
+      if (rerender) { try { C.renderRoute(); } catch (e) { /* route renders on next navigation */ } }
+    }
+
+    function apply() {
+      if (isPaused()) showPause(); else hidePause(true);
+    }
+
+    /* Reads one availability response. Returns 'paused' | 'active' | null(unknown). */
+    async function fetchStatus() {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const killer = ctrl ? setTimeout(() => ctrl.abort(), TIMEOUT_MS) : null;
       try {
-        await fetch('?servixa-avail=' + Date.now(), { cache: 'no-store', mode: 'no-cors' });
-        recover();
+        const res = await fetch('access-status.json?t=' + Date.now(), {
+          cache: 'no-store', credentials: 'same-origin', signal: ctrl ? ctrl.signal : undefined,
+        });
+        /* Vercel platform pause — the real Pause Project button. Vercel
+           intercepts the request before any deployment code runs and
+           answers 503 DEPLOYMENT_PAUSED (manual/Spend Management pause)
+           or 402 DEPLOYMENT_DISABLED (usage/billing pause), carrying the
+           code in the `x-vercel-error` header. The poll is same-origin,
+           so the header is readable here. Only Vercel emits that header,
+           so this is definitive — no streak needed. Other platform codes
+           (e.g. FUNCTION_THROTTLED) fall through to 'unknown'. */
+        const platformErr = String(res.headers.get('x-vercel-error') || '').toUpperCase();
+        if (platformErr === 'DEPLOYMENT_PAUSED' || platformErr === 'DEPLOYMENT_DISABLED') return 'paused';
+        if (res.status === 404) return 'active';            // status file removed = resumed
+        if (!res.ok) {
+          /* Body fallback if a proxy stripped the header: the platform
+             error page carries the same code / wording. Anything else
+             (5xx, other platform codes) stays unknown: keep last state. */
+          try {
+            const body = await res.text();
+            if (/DEPLOYMENT_PAUSED|DEPLOYMENT_DISABLED|deployment is temporarily paused/i.test(body)) return 'paused';
+          } catch (e) { /* unreadable body: unknown */ }
+          return null;
+        }
+        const text = (await res.text()).trim();
+        if (/^paused\b/i.test(text)) return 'paused';        // plain-text status file
+        let data = null;
+        try { data = JSON.parse(text); } catch (e) { return 'active'; }  // SPA fallback HTML = no file published
+        const ver = Number(data && (data.v !== undefined ? data.v : data.updatedAt));
+        if (Number.isFinite(ver)) {
+          if (ver < lastVersion) return null;                // stale cached payload: ignore
+          lastVersion = ver;
+        }
+        const word = String((data && (data.status || data.state)) || '').trim();
+        if ((data && data.paused === true) || PAUSE_WORDS.test(word)) return 'paused';
+        return 'active';
       } catch (e) {
-        fail();
+        return null;                                         // network blip/timeout: unknown
+      } finally {
+        if (killer) clearTimeout(killer);
       }
     }
-    function fail() {
-      if (down) return;
-      down = true;
-      $('#offline-screen').classList.remove('hidden');
-      $('#offline-text').textContent = 'Connection lost — retrying automatically…';
-      clearInterval(timer);
-      timer = setInterval(check, 4000);
+
+    async function check() {
+      if (checking) return;
+      checking = true;
+      const before = isPaused();
+      let delay = POLL_MS;
+      try {
+        const confirmed = override ? null : await fetchStatus();
+        if (confirmed === 'paused') {
+          state = 'paused'; activeStreak = 0;
+        } else if (confirmed === 'active') {
+          if (state === 'paused' && !override) {
+            activeStreak += 1;
+            if (activeStreak >= 2) { state = 'active'; activeStreak = 0; }
+          } else { state = 'active'; activeStreak = 0; }
+        } else if (!override) {
+          delay = RETRY_MS;                                  // unknown: keep state, retry sooner
+        }
+        if (isPaused() !== before) {
+          apply();
+          try { if (bc) bc.postMessage('recheck'); } catch (e) {}
+        } else if (isPaused()) {
+          showPause();                                       // re-assert: defeats background re-renders
+        }
+      } finally {
+        checking = false;
+        clearTimeout(timer);
+        timer = setTimeout(check, override ? POLL_MS : delay);
+      }
     }
-    async function recover() {
-      if (!down) return;
-      down = false;
-      $('#offline-text').textContent = 'Connection restored — returning to Servixa…';
-      clearInterval(timer);
-      timer = setInterval(check, 30000);
-      setTimeout(() => { $('#offline-screen').classList.add('hidden'); }, 900);
-    }
-    window.addEventListener('offline', fail);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && down) check(); });
-    timer = setInterval(check, 30000);
+
+    /* Route lock while paused: internal hashchange renders happen behind
+       the screen; re-assert the hidden roots and skip explicit renders. */
+    const origRenderRoute = C.renderRoute;
+    C.renderRoute = function () { if (isPaused()) { showPause(); return; } return origRenderRoute.apply(null, arguments); };
+    window.addEventListener('hashchange', () => { if (isPaused()) showPause(); });
+
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    window.addEventListener('online', () => check());
+    window.addEventListener('load', () => check());
+
+    /* Local simulation hooks for the operator console (no UI panel,
+       nothing persisted). NOT the production control — production is
+       Vercel's Pause/Resume Project (see header). pause() forces this
+       tab only; resume() clears the override and re-reads the origin. */
+    window.ServixaAccess = {
+      pause() { override = 'paused'; apply(); try { if (bc) bc.postMessage('recheck'); } catch (e) {} },
+      resume() { override = null; check(); },
+      check() { return check(); },
+      get state() { return override || state; },
+    };
+
     check();
-    return { check };
+    return { check, get state() { return override || state; } };
   })();
 
   /* ══════════════════════════════════════════════════════

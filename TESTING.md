@@ -29,6 +29,15 @@ Viewports 1440×900 (desktop) and 390×844 (mobile). Scripts are kept outside th
 
 - Visual design approval against the two reference images. The reference images could not be inspected in
   this environment, so the design follows the written specification.
-- Behaviour on real Vercel pause and resume. This cannot be reproduced locally, and the limitation is documented.
+- Pause/Resume detection was verified locally with a real DOM (jsdom) harness against faithful
+  reproductions of Vercel's documented paused-production responses (503 + `x-vercel-error:
+  DEPLOYMENT_PAUSED`, 402 + `DEPLOYMENT_DISABLED`, header-stripped body fallback, and a
+  `FUNCTION_THROTTLED` negative control): natural-poll auto-pause in 15.1 s, route lock while
+  paused, two-confirmation resume, second untouched tab syncing on its own timer (pause 14.8 s,
+  resume 29.9 s worst case), new-session behaviour in both states, zero page errors.
+- The same flow against a **real Vercel Pause Project action on the production project** was not
+  run from this environment (no access to the Vercel account). One-time check: open the production
+  URL, press Pause Project in the Vercel dashboard, confirm the open tab switches to the error
+  screen; press Resume Project and confirm the tab restores itself.
 - Cross-browser testing beyond Chromium. Safari and Firefox were not run.
 - Performance metrics (frame timing on real devices). Only layout and console behaviour were measured.

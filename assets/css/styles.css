@@ -523,18 +523,43 @@ hr{ border:none; border-top:1px solid var(--line); margin:var(--s6) 0; }
 .onboard-progress span{ flex:1; height:3px; background:var(--line); border-radius:2px; transition:background var(--t-med); }
 .onboard-progress span.done{ background:var(--ink); }
 
-/* ── OFFLINE SCREEN ─────────────────────────────────── */
-#offline-screen{
-  position:fixed; inset:0; z-index:300; background:var(--off-white);
-  display:flex; align-items:center; justify-content:center; padding:var(--s6);
-  animation:fadeIn var(--t-med) var(--ease);
+/* ── PAUSED (ACCESS EXPIRED) SCREEN ───────────────────
+   Full-screen pure-white error. Highest z-index; the app
+   beneath is also inert/aria-hidden while this shows.
+   Contains only the five approved content lines. */
+#pause-screen{
+  position:fixed; inset:0; z-index:400; background:#FFFFFF;
+  display:flex; align-items:center; justify-content:center;
+  padding:var(--s6); text-align:center;
 }
-.offline-card{ max-width:440px; text-align:center; }
-.offline-mark{ display:flex; justify-content:center; margin-bottom:var(--s5); }
-.offline-card h2{ font-size:1.4rem; margin-bottom:var(--s3); }
-.offline-card p{ color:var(--grey-70); font-size:var(--fs-small); margin:0 0 var(--s6); }
-.offline-status{ display:flex; align-items:center; justify-content:center; gap:var(--s3); font-size:var(--fs-small); color:var(--grey-70); }
-.spinner{ width:16px; height:16px; border:2px solid var(--grey-25); border-top-color:var(--ink); border-radius:50%; animation:rot .7s linear infinite; }
+.pause-inner{ max-width:560px; }
+.pause-icon{ display:flex; justify-content:center; margin-bottom:var(--s5); color:var(--ink); }
+.pause-error{
+  margin:0 0 var(--s3); font-size:var(--fs-tiny); font-weight:700;
+  letter-spacing:.28em; color:var(--ink);
+}
+.pause-title{
+  margin:0 0 var(--s4); font-size:clamp(1.5rem, 3.2vw, 2.05rem);
+  line-height:1.25; font-weight:600; color:var(--ink);
+}
+.pause-text{
+  margin:0 0 var(--s3); font-size:var(--fs-small); line-height:1.6;
+  color:var(--grey-70);
+}
+.pause-support{
+  margin:var(--s5) 0 var(--s4); font-size:var(--fs-small); line-height:1.7;
+  color:var(--grey-70);
+}
+.pause-support a{
+  color:var(--ink); font-weight:600; text-decoration:underline;
+  text-underline-offset:3px; overflow-wrap:anywhere;
+}
+.pause-support a:hover{ color:var(--grey-90); }
+@media (max-width:480px){
+  .pause-inner{ padding:0 4px; }
+  .pause-title{ font-size:1.35rem; }
+  .pause-error{ letter-spacing:.22em; }
+}
 
 /* ── MISC MODULE STYLES ─────────────────────────────── */
 .stat-line{ display:flex; justify-content:space-between; padding:var(--s3) 0; border-bottom:1px solid var(--line-soft); font-size:var(--fs-small); }

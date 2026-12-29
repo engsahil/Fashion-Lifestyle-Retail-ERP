@@ -36,12 +36,18 @@
 <div id="toast-root" aria-live="polite"></div>
 <div id="onboard-root"></div>
 
-<div id="offline-screen" class="hidden" role="status" aria-live="polite" aria-label="Application unavailable">
-  <div class="offline-card">
-    <div class="offline-mark"><svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" fill="#101010"><path d="M24 24H6A18 18 0 0 1 24 6Z"/><path d="M24 24H42A18 18 0 0 1 24 42Z"/></svg></div>
-    <h2>Application unavailable</h2>
-    <p>We could not reach the Servixa application. Please keep this tab open; the application returns automatically when the connection is restored.</p>
-    <div class="offline-status"><span class="spinner"></span><span id="offline-text">Checking connection…</span></div>
+<!-- ══════════ ACCESS EXPIRED SCREEN ══════════ -->
+<div id="pause-screen" class="hidden" role="alert" aria-live="assertive" aria-label="Application access expired">
+  <div class="pause-inner">
+    <div class="pause-icon" aria-hidden="true">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9.2"/><path d="M12 7.6v5.2"/><path d="M12 16.4h.01"/></svg>
+    </div>
+    <p class="pause-error">ERROR</p>
+    <h1 class="pause-title">Your free access time has expired.</h1>
+    <p class="pause-text">Your authorized access period has expired and your application is currently unavailable.</p>
+    <p class="pause-text">Please contact your support team for assistance.</p>
+    <p class="pause-support">Official Support:<br><a href="mailto:officialservixa@gmail.com">officialservixa@gmail.com</a></p>
+    <p class="pause-text">For any technical issues or assistance, please report your issue to our official support email.</p>
   </div>
 </div>
 
