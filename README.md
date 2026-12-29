@@ -77,30 +77,37 @@ included as described in the feature list below.
 
 ## Access gate (Pause / Resume)
 
-The operator controls access by publishing one small file next to `index.html`:
-`access-status.json`. Every open tab polls it every 15 seconds (`cache: 'no-store'`, cache-busted,
-monotonic `v` guard against stale payloads) and applies the confirmed state automatically — no
-refresh, no navigation, no `Ctrl+Shift+R`.
+Production control is Vercel's own **Pause Project** — dashboard → project → **Settings → General →
+Pause Project** (type the project name to confirm), a Spend Management budget with "Pause production
+deployments", or the pause/unpause REST API. There is nothing to edit, deploy, or run in a console.
 
-- **Pause:** set the file to `{"status": "paused", "v": N}` (increment `v` each change). Within one
-  poll the entire application is replaced by a full-screen white error screen (app roots hidden and
-  inert, routing locked). Already-open tabs switch on their own; new sessions see the screen as soon
-  as the first check completes.
-- **Resume:** set `{"status": "active", "v": N+1}` (or delete the file). Tabs restore the original
-  interface automatically after two consecutive confirmed "active" responses (~30 s), then re-render
-  the current route.
-- **Blip safety:** a network error, timeout, or 5xx is *unknown* — the tab keeps its last confirmed
-  state and retries after 5 s. A single stray "active" never resumes a paused tab. Tabs also nudge
-  each other to re-check immediately over `BroadcastChannel`, so multi-tab sync is near-instant once
-  one tab observes the change.
+How already-open tabs follow it, with no refresh:
 
-The app-level pause requires the deployment to stay reachable so tabs can read the file. If the
-hosting itself is suspended (e.g. the Vercel deployment is fully stopped), no already-open tab can
-learn anything — the poll simply keeps the last confirmed state. A frontend cannot detect or undo a
-dead deployment; that case needs the host's own mechanism, not this one.
+- The app polls its own origin every 15 seconds (`cache: 'no-store'`, cache-busted). When Vercel
+  pauses the production deployment it intercepts requests before any app code runs and answers
+  **503 `DEPLOYMENT_PAUSED`** (manual or spend-budget pause) or **402 `DEPLOYMENT_DISABLED`**
+  (usage/billing pause), carrying the code in the `x-vercel-error` header. The tab reads that
+  platform answer, replaces the whole application with the full-screen white error screen (app
+  roots hidden and inert, routing locked), and keeps polling.
+- On **Resume Project**, Vercel serves the deployment again (Vercel docs: within a few minutes; no
+  redeploy). After two consecutive confirmed-active responses the tab removes the error screen and
+  re-renders the current route automatically. Every tab does this on its own timer; tabs also
+  nudge each other to re-check immediately over `BroadcastChannel`.
+- Blip safety: network errors, timeouts, 5xx and other platform codes (e.g. `FUNCTION_THROTTLED`)
+  are *unknown* — the tab keeps its last confirmed state. One stray "active" never resumes a paused
+  tab (resume propagation can flap between edge regions); a stale `v` payload is likewise ignored.
 
-For local simulation without editing the file, the console exposes
-`ServixaAccess.pause()` / `ServixaAccess.resume()` (in-memory only, nothing persisted).
+Scope and limits: Vercel pauses the **production** deployment/domain; preview deployments keep
+serving, so tabs open on a preview URL are unaffected. A spend-budget pause can lag by minutes
+(Vercel checks spend periodically) — that delay is Vercel-side. If the origin is unreachable at
+network level (DNS/outage) the tab simply keeps its last confirmed state; no frontend can detect
+or undo that.
+
+Secondary, optional signal: `access-status.json` (`{"status": "paused", "v": N}`) next to
+`index.html` provides an app-level pause on hosts where publishing a file is acceptable (local or
+non-Vercel use). On Vercel, changing that file requires a new deployment, so it is not the
+production control path. For local simulation only, the console exposes
+`ServixaAccess.pause()` / `ServixaAccess.resume()` (in-memory; not production control).
 
 ## Known limitations
 

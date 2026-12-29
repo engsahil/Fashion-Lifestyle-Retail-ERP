@@ -1170,16 +1170,29 @@
      ACCESS GATE (Pause / Resume)
      Reuses the former availability-monitor polling loop.
 
-     Control signal: the operator publishes `access-status.json`
-     next to index.html, e.g. {"status":"paused","v":2} to pause,
-     {"status":"active","v":3} (or deleting the file) to resume.
-     Every open tab polls it (15 s, cache-busted, no-store) and
-     applies the confirmed state automatically — no refresh.
+     Primary signal — Vercel's own Pause Project: when the operator
+     pauses the project (dashboard Settings → General → Pause
+     Project, a Spend Management budget, or the pause REST API),
+     Vercel intercepts requests to the production deployment before
+     any app code and answers 503 DEPLOYMENT_PAUSED (manual/spend
+     pause) or 402 DEPLOYMENT_DISABLED (usage/billing pause), with
+     the code in the `x-vercel-error` response header. Every open
+     tab polls its own origin (15 s, cache-busted, no-store), so it
+     reads that platform answer directly and shows the error screen
+     automatically; on Resume the origin serves 200 again and the
+     tab restores itself. No file edits, redeploy, or console
+     commands are involved in the Vercel workflow.
 
-     App-level pause only: the deployment must stay reachable for
-     tabs to learn either transition. If the host itself is
-     suspended/unreachable the poll simply keeps the last
-     confirmed state; a frontend cannot detect or undo that.
+     Secondary signal — `access-status.json` next to index.html
+     ({"status":"paused","v":N}): an app-level pause for hosts where
+     publishing a file is acceptable. On Vercel a changed file needs
+     a new deployment, so it is NOT the production control path.
+
+     Scope limits: Vercel pauses the production deployment/domain;
+     preview deployments keep serving (Vercel docs), so tabs open on
+     a preview URL are unaffected. If the origin is unreachable at
+     network level (DNS/outage) the poll is 'unknown' and the tab
+     keeps its last confirmed state — no frontend can do better.
 
      Confirmation rules (brief network blips never flip state):
        - one confirmed "paused"  → pause now
@@ -1247,8 +1260,27 @@
         const res = await fetch('access-status.json?t=' + Date.now(), {
           cache: 'no-store', credentials: 'same-origin', signal: ctrl ? ctrl.signal : undefined,
         });
+        /* Vercel platform pause — the real Pause Project button. Vercel
+           intercepts the request before any deployment code runs and
+           answers 503 DEPLOYMENT_PAUSED (manual/Spend Management pause)
+           or 402 DEPLOYMENT_DISABLED (usage/billing pause), carrying the
+           code in the `x-vercel-error` header. The poll is same-origin,
+           so the header is readable here. Only Vercel emits that header,
+           so this is definitive — no streak needed. Other platform codes
+           (e.g. FUNCTION_THROTTLED) fall through to 'unknown'. */
+        const platformErr = String(res.headers.get('x-vercel-error') || '').toUpperCase();
+        if (platformErr === 'DEPLOYMENT_PAUSED' || platformErr === 'DEPLOYMENT_DISABLED') return 'paused';
         if (res.status === 404) return 'active';            // status file removed = resumed
-        if (!res.ok) return null;                            // 5xx etc: unknown, keep state
+        if (!res.ok) {
+          /* Body fallback if a proxy stripped the header: the platform
+             error page carries the same code / wording. Anything else
+             (5xx, other platform codes) stays unknown: keep last state. */
+          try {
+            const body = await res.text();
+            if (/DEPLOYMENT_PAUSED|DEPLOYMENT_DISABLED|deployment is temporarily paused/i.test(body)) return 'paused';
+          } catch (e) { /* unreadable body: unknown */ }
+          return null;
+        }
         const text = (await res.text()).trim();
         if (/^paused\b/i.test(text)) return 'paused';        // plain-text status file
         let data = null;
@@ -1309,9 +1341,9 @@
     window.addEventListener('load', () => check());
 
     /* Local simulation hooks for the operator console (no UI panel,
-       nothing persisted). The real control is access-status.json:
-       pause() forces this tab only; resume() clears the override and
-       re-reads the published status. */
+       nothing persisted). NOT the production control — production is
+       Vercel's Pause/Resume Project (see header). pause() forces this
+       tab only; resume() clears the override and re-reads the origin. */
     window.ServixaAccess = {
       pause() { override = 'paused'; apply(); try { if (bc) bc.postMessage('recheck'); } catch (e) {} },
       resume() { override = null; check(); },
