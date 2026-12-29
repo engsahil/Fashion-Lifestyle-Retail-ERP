@@ -1,0 +1,12 @@
+{
+  "name": "servixa-fashion-erp",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Servixa — Fashion & Lifestyle Retail ERP, browser-only commercial demonstration. No backend, no database, no persistent storage.",
+  "scripts": {
+    "dev": "python3 -m http.server 8080 --bind 127.0.0.1",
+    "check": "for f in assets/js/*.js; do node --check \"$f\" || exit 1; done && echo 'JS syntax OK'"
+  },
+  "license": "UNLICENSED",
+  "engines": { "node": ">=18" }
+}

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en" data-font="1" data-nav="c">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Servixa — Fashion &amp; Lifestyle Retail ERP</title>
+<meta name="description" content="Servixa is a fashion and lifestyle retail ERP for boutiques, garment retailers and multi-branch fashion businesses.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=Playfair+Display:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/css/styles.css">
+</head>
+<body>
+
+<!-- ══════════ LOADING SCREEN ══════════ -->
+<div id="loader" role="status" aria-label="Servixa is loading">
+  <div class="loader-mark">
+    <svg viewBox="0 0 48 48" width="52" height="52" aria-hidden="true" fill="#101010"><path d="M24 24H6A18 18 0 0 1 24 6Z"/><path d="M24 24H42A18 18 0 0 1 24 42Z"/></svg>
+    <div class="loader-word">Servixa</div>
+    <div class="loader-sub">Fashion &amp; Lifestyle Retail ERP</div>
+    <div class="loader-bar"><span></span></div>
+  </div>
+</div>
+
+<!-- ══════════ AUTH ══════════ -->
+<main id="auth-root" class="hidden"></main>
+
+<!-- ══════════ APPLICATION SHELL ══════════ -->
+<div id="app-shell" class="hidden">
+  <div id="nav-root"></div>
+</div>
+
+<!-- ══════════ OVERLAYS ══════════ -->
+<div id="modal-root"></div>
+<div id="toast-root" aria-live="polite"></div>
+<div id="onboard-root"></div>
+
+<div id="offline-screen" class="hidden" role="status" aria-live="polite" aria-label="Application unavailable">
+  <div class="offline-card">
+    <div class="offline-mark"><svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" fill="#101010"><path d="M24 24H6A18 18 0 0 1 24 6Z"/><path d="M24 24H42A18 18 0 0 1 24 42Z"/></svg></div>
+    <h2>Application unavailable</h2>
+    <p>We could not reach the Servixa application. Please keep this tab open; the application returns automatically when the connection is restored.</p>
+    <div class="offline-status"><span class="spinner"></span><span id="offline-text">Checking connection…</span></div>
+  </div>
+</div>
+
+<script src="assets/js/data.js"></script>
+<script src="assets/js/charts.js"></script>
+<script src="assets/js/app.js"></script>
+<script src="assets/js/modules.js"></script>
+<script src="assets/js/admin.js"></script>
+</body>
+</html>
